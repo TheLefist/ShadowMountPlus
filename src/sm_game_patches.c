@@ -2,6 +2,7 @@
 
 #include <dirent.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <time.h>
 #include <strings.h>
 
@@ -34,6 +35,42 @@ static bool valid_patch_id(const char *id) {
 
 static int read_selection(sm_ini_t *doc) {
   return sm_ini_read(SM_PATCH_SETTINGS, doc, false) ? 0 : (errno ? errno : EIO);
+}
+
+// [options] in patches.ini: absolute=1, attach=0, delay=0, trace=1.
+typedef struct {
+  bool absolute, attach, trace;
+  unsigned delay_s;
+} patch_options_t;
+
+static patch_options_t load_options(void) {
+  patch_options_t options = {.absolute = true, .attach = false, .trace = true, .delay_s = 0};
+  pthread_mutex_lock(&g_patch_settings_mutex);
+  sm_ini_t doc = {0};
+  if (!read_selection(&doc)) {
+    const char *value;
+    if ((value = sm_ini_get(&doc, "options", "absolute")))
+      options.absolute = strcmp(value, "0") && strcmp(value, "off");
+    if ((value = sm_ini_get(&doc, "options", "attach")))
+      options.attach = !strcmp(value, "1") || !strcmp(value, "on");
+    if ((value = sm_ini_get(&doc, "options", "trace")))
+      options.trace = strcmp(value, "0") && strcmp(value, "off");
+    if ((value = sm_ini_get(&doc, "options", "delay"))) {
+      char *end = NULL;
+      errno = 0;
+      long seconds = strtol(value, &end, 10);
+      options.delay_s = !errno && end != value && !*end && seconds > 0 && seconds <= 300
+                          ? (unsigned)seconds : 0;
+    }
+  }
+  sm_ini_free(&doc);
+  pthread_mutex_unlock(&g_patch_settings_mutex);
+  return options;
+}
+
+static void patch_trace(void *context, const char *message) {
+  (void)context;
+  log_debug("  [PATCH-TRACE] %s", message);
 }
 
 int sm_game_patches_set_enabled(const char *title_id, sm_game_patch_list_t *list,
@@ -337,6 +374,7 @@ static struct {
   sm_patch_recovery_t *recovery;
   uintptr_t process;
   bool loaded, attached;
+  bool absolute_addresses, attach, trace;
 } g_patches;
 
 typedef struct {
@@ -477,8 +515,15 @@ void sm_game_patches_on_exec(pid_t pid, const char *title_id) {
   if (!g_patches.process || !has_selection(title_id)) return;
   uint64_t now = monotonic_time_us();
   if (!now) return;
-  g_patches.deadline = now + PATCH_WAIT_US;
-  g_patches.next_poll = now;
+  patch_options_t options = load_options();
+  g_patches.absolute_addresses = options.absolute;
+  g_patches.attach = options.attach;
+  g_patches.trace = options.trace;
+  log_debug("  [PATCH] options: absolute=%d attach=%d delay=%us trace=%d (patches.ini [options])",
+            options.absolute, options.attach, options.delay_s, options.trace);
+  uint64_t delay_us = (uint64_t)options.delay_s * UINT64_C(1000000);
+  g_patches.deadline = now + delay_us + PATCH_WAIT_US;
+  g_patches.next_poll = now + delay_us;
   sm_game_patches_poll();
 }
 
@@ -533,7 +578,9 @@ static void poll_patch_startup(void) {
     char path[MAX_PATH];
     snprintf(path, sizeof(path), "/mnt/sandbox/%s_000/app0", g_patches.title_id);
     sm_pkg_info_t metadata;
-    if (!sm_pkg_read_directory_metadata(path, &metadata) || !metadata.app_ver[0]) return;
+    memset(&metadata, 0, sizeof(metadata));
+    // XML patches do not require param.json or an installed-game version.
+    if (!sm_pkg_read_directory_metadata(path, &metadata)) metadata.app_ver[0] = 0;
     int error = sm_game_patches_list(g_patches.title_id, metadata.app_ver, &g_patches.list);
     if (error) {
       log_debug("  [PATCH] catalog rejected: %s status=%d", g_patches.title_id, error);
@@ -569,11 +616,23 @@ static void poll_patch_startup(void) {
   patch_process_t *process = calloc(1, sizeof(*process));
   if (!process) { finish_patch_startup(); return; }
   process->pid = g_patches.pid;
-  sm_patch_memory_t memory = {process, patch_module, patch_read, patch_write, patch_cancelled};
+  sm_patch_memory_t memory = {
+    .context = process, .module = patch_module, .read = patch_read, .write = patch_write,
+    .cancelled = patch_cancelled, .trace = g_patches.trace ? patch_trace : NULL,
+    .absolute_addresses = g_patches.absolute_addresses
+  };
   int error = EAGAIN;
   if (!snapshot_modules(process) || !sm_patch_selection_ready(&g_patches.list, &memory)) goto done;
-  if (!sm_remote_process_attach(g_patches.pid)) { error = EBUSY; goto done; }
-  g_patches.attached = true;
+  if (g_patches.trace) {
+    for (size_t i = 0; i < process->count && i < 8; ++i)
+      log_debug("  [PATCH-TRACE] module[%zu] %s base=0x%llx size=0x%llx", i,
+                process->modules[i].name, (unsigned long long)process->modules[i].base,
+                (unsigned long long)process->modules[i].size);
+  }
+  if (g_patches.attach) {
+    if (!sm_remote_process_attach(g_patches.pid)) { error = EBUSY; goto done; }
+    g_patches.attached = true;
+  }
   if ((uintptr_t)kernel_get_proc(g_patches.pid) != g_patches.process ||
       sceKernelGetAppInfo(g_patches.pid, &info) || strcmp(info.title_id, g_patches.title_id)) {
     error = ESRCH;
@@ -693,7 +752,11 @@ static int apply_live_cheat(const char *title, const char *id, bool enabled) {
   if (!process) return ENOMEM;
   process->pid = g_patches.pid;
   g_patches.deadline = monotonic_time_us() + UINT64_C(4000000);
-  sm_patch_memory_t memory = {process, patch_module, patch_read, patch_write, patch_cancelled};
+  sm_patch_memory_t memory = {
+    .context = process, .module = patch_module, .read = patch_read, .write = patch_write,
+    .cancelled = patch_cancelled, .trace = g_patches.trace ? patch_trace : NULL,
+    .absolute_addresses = g_patches.absolute_addresses
+  };
   int error = EAGAIN;
   if (!snapshot_modules(process)) goto done;
   if (!sm_remote_process_attach(g_patches.pid)) { error = EBUSY; goto done; }

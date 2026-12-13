@@ -13,7 +13,7 @@ struct sm_patch_line {
   uint64_t address, image_base;
   int64_t offset;
   unsigned jump_size;
-  bool absolute;
+  bool absolute, xml_absolute;
   size_t size, pattern_size, target_size;
   uint8_t *bytes, *pattern, *mask, *target, *off, *expected;
 };

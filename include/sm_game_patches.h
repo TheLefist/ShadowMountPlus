@@ -21,6 +21,7 @@ typedef struct {
   bool button, applied;
   bool compatible, supported, enabled;
   bool version_matched, signature_based;
+  bool image_base_explicit;
   bool file_deletable;
   uint64_t image_base;
   size_t line_count;
@@ -70,6 +71,10 @@ typedef struct {
   bool (*read)(void *context, uintptr_t address, void *data, size_t size);
   bool (*write)(void *context, uintptr_t address, const void *data, size_t size);
   bool (*cancelled)(void *context);
+  // Optional per-write diagnostics; NULL disables tracing.
+  void (*trace)(void *context, const char *message);
+  // XML lines without an explicit ImageBase use absolute virtual addresses.
+  bool absolute_addresses;
 } sm_patch_memory_t;
 
 typedef struct sm_patch_recovery sm_patch_recovery_t;

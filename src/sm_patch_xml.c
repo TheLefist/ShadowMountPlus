@@ -3,6 +3,7 @@
 #include <expat.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -266,7 +267,7 @@ static bool version_matches(const char *versions, const char *version, bool allo
 void sm_patch_set_compatibility(sm_game_patch_t *patch, const char *version) {
   patch->signature_based = patch->supported && patch->line_count && patch->lines;
   for (size_t i = 0; patch->signature_based && i < patch->line_count; ++i)
-    if (!patch->lines[i].pattern_size || patch->lines[i].absolute)
+    if (!patch->lines[i].pattern_size || patch->lines[i].absolute || patch->lines[i].xml_absolute)
       patch->signature_based = false;
   patch->version_matched = version_matches(patch->app_ver, version, patch->signature_based);
   patch->compatible = patch->version_matched || patch->signature_based;
@@ -318,6 +319,7 @@ static void XMLCALL xml_start(void *user, const XML_Char *name, const XML_Char *
     const char *extension = strrchr(p->app_elf, '.');
     if (extension && (!strcmp(extension, ".prx") || !strcmp(extension, ".sprx")))
       p->image_base = 0;
+    p->image_base_explicit = *attribute(a, "ImageBase") != 0;
     if (*attribute(a, "ImageBase") && !number(attribute(a, "ImageBase"), &p->image_base, false)) {
       xml_error(ctx, EINVAL); return;
     }
@@ -336,7 +338,11 @@ static void XMLCALL xml_start(void *user, const XML_Char *name, const XML_Char *
     if (++ctx->total_lines > PATCH_MAX_LINES) { xml_error(ctx, EFBIG); return; }
     sm_game_patch_t *p = &ctx->list->entries[ctx->list->count-1];
     sm_patch_line_t line = {0};
-    if (!compile_line(a, &line, p->image_base)) {
+    bool compiled = compile_line(a, &line, p->image_base);
+    if (compiled)
+      line.xml_absolute = !p->image_base_explicit && !*line.module && !line.pattern_size &&
+                         line.image_base == UINT64_C(0x400000);
+    if (!compiled) {
       p->supported = false;
       snprintf(p->error, sizeof(p->error), "Invalid or unsupported Line type/value: %.48s", attribute(a, "Type"));
       sm_patch_free_line(&line);
@@ -365,6 +371,8 @@ static void XMLCALL xml_end(void *user, const XML_Char *name) {
     sm_game_patch_t *p = &ctx->list->entries[ctx->list->count-1];
     if (!p->line_count) { p->supported = false; snprintf(p->error, sizeof(p->error), "Empty PatchList"); }
     sm_patch_set_compatibility(p, ctx->version);
+    // XML patch files remain selectable without matching the installed game version.
+    p->compatible = true;
     ctx->in_metadata = false;
   }
   --ctx->depth;
@@ -444,6 +452,7 @@ typedef struct {
   size_t size;
   const uint8_t *value;
   uint8_t *original, *allocated;
+  bool absolute;
 } patch_write_t;
 
 struct sm_patch_recovery {
@@ -559,13 +568,24 @@ static int scan_patterns(const sm_patch_memory_t *memory, uintptr_t base, size_t
   return 0;
 }
 
+static bool patch_line_is_absolute(const sm_patch_line_t *line, const sm_patch_memory_t *memory) {
+  return line->absolute || (memory->absolute_addresses && line->xml_absolute);
+}
+
+static uintptr_t patch_line_target(const sm_patch_line_t *line, const sm_patch_memory_t *memory,
+                                   uintptr_t base) {
+  if (memory->absolute_addresses && line->xml_absolute) return (uintptr_t)line->address;
+  uint64_t offset = line->address - line->image_base;
+  return line->absolute ? (uintptr_t)offset : base + (uintptr_t)offset;
+}
+
 static int resolve_locations(const sm_game_patch_t *patch, const sm_patch_memory_t *memory,
                               patch_location_t *locations) {
   for (size_t i = 0; i < patch->line_count; ++i) {
     const sm_patch_line_t *line = &patch->lines[i];
     patch_location_t *location = &locations[i];
     const char *name = *line->module ? line->module : patch->app_elf;
-    if (line->absolute) {
+    if (patch_line_is_absolute(line, memory)) {
       location->base = 0x10000;
       location->size = UINT64_C(0x800000000000) - location->base;
     } else if (!memory->module(memory->context, name, &location->base, &location->size)) return EAGAIN;
@@ -603,6 +623,24 @@ static bool relative_jump(uint8_t *bytes, uintptr_t source, uintptr_t target) {
   return true;
 }
 
+static void patch_trace(const sm_patch_memory_t *memory, const char *format, ...) {
+  if (!memory->trace) return;
+  char message[768];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+  memory->trace(memory->context, message);
+}
+
+static void hex_preview(const uint8_t *data, size_t size, char *out, size_t capacity) {
+  size_t used = 0;
+  out[0] = 0;
+  for (size_t i = 0; i < size && i < 24 && used + 4 < capacity; ++i)
+    used += (size_t)snprintf(out + used, capacity - used, "%02x", data[i]);
+  if (size > 24 && used + 4 < capacity) snprintf(out + used, capacity - used, "..");
+}
+
 int sm_patch_apply(const sm_game_patch_t *patch, const sm_patch_memory_t *memory,
                    sm_patch_recovery_t **recovery) {
   *recovery = NULL;
@@ -621,17 +659,23 @@ int sm_patch_apply(const sm_game_patch_t *patch, const sm_patch_memory_t *memory
     const sm_patch_line_t *line = &patch->lines[i];
     uintptr_t base = locations[i].base, address = locations[i].address;
     size_t size = locations[i].size;
+    bool absolute = patch_line_is_absolute(line, memory);
     if (line->pattern_size) {
       if ((line->offset < 0 && (uint64_t)(0u - (uint64_t)line->offset) > address - base) ||
           (line->offset >= 0 && (uint64_t)line->offset > size - (address - base))) { error = EFAULT; break; }
       address = (uintptr_t)((uint64_t)address + (uint64_t)line->offset);
     } else {
       uint64_t offset = line->address - line->image_base;
-      if (!line->absolute && offset > size) { error = EFAULT; break; }
-      address = line->absolute ? offset : base + offset;
+      if (!absolute && offset > size) { error = EFAULT; break; }
+      address = patch_line_target(line, memory, base);
+      patch_trace(memory, "line=%zu module=%s base=0x%llx size=0x%llx image_base=0x%llx xml_addr=0x%llx absolute=%d -> target=0x%llx (relative would be 0x%llx)",
+                  i, *line->module ? line->module : patch->app_elf, (unsigned long long)base,
+                  (unsigned long long)size, (unsigned long long)line->image_base,
+                  (unsigned long long)line->address, absolute ? 1 : 0, (unsigned long long)address,
+                  (unsigned long long)((uint64_t)base + offset));
     }
     if (!line->jump_size) {
-      writes[count++] = (patch_write_t){.address = address, .size = line->size, .value = line->bytes};
+      writes[count++] = (patch_write_t){.address = address, .size = line->size, .value = line->bytes, .absolute = absolute};
     } else {
       uintptr_t cave = locations[i].cave;
       uint8_t *payload = malloc(line->size + 5), *jump = malloc(line->jump_size);
@@ -640,15 +684,28 @@ int sm_patch_apply(const sm_game_patch_t *patch, const sm_patch_memory_t *memory
       memset(jump, 0x90, line->jump_size);
       if (!relative_jump(payload + line->size, cave + line->size, address + line->jump_size) ||
           !relative_jump(jump, address, cave)) { free(payload); free(jump); error = ERANGE; break; }
-      writes[count++] = (patch_write_t){.address = cave, .size = line->size + 5, .value = payload, .allocated = payload};
-      writes[count++] = (patch_write_t){.address = address, .size = line->jump_size, .value = jump, .allocated = jump};
+      writes[count++] = (patch_write_t){.address = cave, .size = line->size + 5, .value = payload, .allocated = payload, .absolute = absolute};
+      writes[count++] = (patch_write_t){.address = address, .size = line->jump_size, .value = jump, .allocated = jump, .absolute = absolute};
     }
     for (size_t n = count - (line->jump_size ? 2 : 1); n < count; ++n) {
       patch_write_t *w = &writes[n];
-      if (!module_range(base, size, w->address, w->size)) { error = EFAULT; break; }
+      if (w->absolute
+            ? !(w->address >= 0x10000 && w->address < UINT64_C(0x800000000000) &&
+                w->size < UINT64_C(0x800000000000) - w->address)
+            : !module_range(base, size, w->address, w->size)) { error = EFAULT; break; }
       w->original = malloc(w->size);
       if (!w->original) { error = ENOMEM; break; }
-      if (!memory->read(memory->context, w->address, w->original, w->size)) { error = EFAULT; break; }
+      if (!memory->read(memory->context, w->address, w->original, w->size)) {
+        patch_trace(memory, "preflight read FAILED addr=0x%llx len=%zu", (unsigned long long)w->address, w->size);
+        error = EFAULT; break;
+      }
+      {
+        char before[64], wanted[64];
+        hex_preview(w->original, w->size, before, sizeof(before));
+        hex_preview(w->value, w->size, wanted, sizeof(wanted));
+        patch_trace(memory, "preflight addr=0x%llx len=%zu current=%s new=%s",
+                    (unsigned long long)w->address, w->size, before, wanted);
+      }
       if (line->expected && memcmp(w->original, w->value, w->size) &&
           memcmp(w->original, line->expected, w->size)) { error = ESTALE; break; }
       for (size_t j = 0; j < n; ++j) {
@@ -674,9 +731,16 @@ int sm_patch_apply(const sm_game_patch_t *patch, const sm_patch_memory_t *memory
     patch_write_t *w = &writes[i];
     if (!memcmp(w->original, w->value, w->size)) continue;
     attempted = i + 1; // A reported write failure can still have changed bytes.
-    if (!memory->write(memory->context, w->address, w->value, w->size) ||
-        !memory->read(memory->context, w->address, verify, w->size) || memcmp(verify, w->value, w->size))
-      error = EIO;
+    bool wrote = memory->write(memory->context, w->address, w->value, w->size);
+    bool readback = wrote && memory->read(memory->context, w->address, verify, w->size);
+    bool matched = readback && !memcmp(verify, w->value, w->size);
+    {
+      char after[64];
+      hex_preview(verify, readback ? w->size : 0, after, sizeof(after));
+      patch_trace(memory, "write addr=0x%llx len=%zu write=%d read=%d match=%d after=%s",
+                  (unsigned long long)w->address, w->size, wrote, readback, matched, after);
+    }
+    if (!matched) error = EIO;
   }
   if (!error && memory->cancelled && memory->cancelled(memory->context)) error = ETIMEDOUT;
   r->count = count;
@@ -695,7 +759,8 @@ bool sm_patch_selection_ready(const sm_game_patch_list_t *list,
       const char *name = *p->lines[j].module ? p->lines[j].module : p->app_elf;
       uintptr_t base;
       size_t size;
-      if (!p->lines[j].absolute && !memory->module(memory->context, name, &base, &size)) return false;
+      if (!patch_line_is_absolute(&p->lines[j], memory) &&
+          !memory->module(memory->context, name, &base, &size)) return false;
     }
   }
   return true;
@@ -836,14 +901,15 @@ int sm_cheat_apply(sm_game_patch_list_t *list, size_t index, bool enabled,
     for (size_t a = 0; a < combined.line_count && !error; ++a) {
       const sm_patch_line_t *x = &combined.lines[a];
       uintptr_t xb = 0; size_t xs;
-      if (!x->absolute && !memory->module(memory->context, x->module, &xb, &xs)) { error = EAGAIN; break; }
-      uint64_t xa = xb + x->address;
+      if (!patch_line_is_absolute(x, memory) && !memory->module(memory->context, x->module, &xb, &xs)) { error = EAGAIN; break; }
+      uint64_t xa = patch_line_target(x, memory, xb);
       for (size_t b = 0; b < other->line_count; ++b) {
         const sm_patch_line_t *y = &other->lines[b];
         uintptr_t yb = 0; size_t ys;
         if (y->pattern_size) { error = EBUSY; break; }
-        if (!y->absolute && !memory->module(memory->context, *y->module ? y->module : other->app_elf, &yb, &ys)) { error = EAGAIN; break; }
-        uint64_t ya = yb + y->address - y->image_base;
+        if (!patch_line_is_absolute(y, memory) &&
+            !memory->module(memory->context, *y->module ? y->module : other->app_elf, &yb, &ys)) { error = EAGAIN; break; }
+        uint64_t ya = patch_line_target(y, memory, yb);
         if (xa < ya + y->size && ya < xa + x->size) { error = EEXIST; break; }
       }
     }
