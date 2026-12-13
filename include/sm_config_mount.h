@@ -53,6 +53,7 @@ runtime_config_t runtime_config(void);
 // Hot-path flags: avoid copying the full configuration and rule tables.
 bool sm_config_debug_enabled(void);
 bool sm_config_quiet_mode(void);
+bool sm_config_library_sync_notification(void);
 bool sm_config_child_mode(void);
 void sm_config_patch_sources_snapshot(sm_patch_source_config_t *sources);
 // Return the number of configured scan roots.
