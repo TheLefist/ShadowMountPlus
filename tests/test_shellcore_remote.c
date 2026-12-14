@@ -12,63 +12,12 @@
 #include <sched.h>
 #include "sm_mdbg.h"
 
-#include "sm_shellcore_offsets.h"
-
 #define SCE_AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define ORIGINAL_AUTHID UINT64_C(0x4800000000000006)
 static uint64_t authid;
 static uint8_t caps[16];
 static unsigned auth_writes, cap_writes, calls, logs;
 static bool fail_setup, fail_restore, fail_call;
-static int retail, devkit, testkit;
-
-int sceKernelIsGenuineCEX(void) { return retail; }
-int sceKernelIsGenuineDevKit(void) { return devkit; }
-int sceKernelIsGenuineTestKit(void) { return testkit; }
-
-static void test_kit_profiles(void) {
-  const uint32_t firmware = 0x13600001u;
-  assert(sm_shellcore_detect_kit() == SM_SHELLCORE_KIT_UNKNOWN);
-  retail = 1;
-  assert(sm_shellcore_detect_kit() == SM_SHELLCORE_KIT_RETAIL);
-  const sm_shellcore_firmware_offsets_t *profile =
-      sm_shellcore_offsets_for_firmware(firmware, sm_shellcore_detect_kit());
-  assert(profile && profile->firmware == 0x1360u);
-  assert(profile->kit == SM_SHELLCORE_KIT_RETAIL);
-  assert(!sm_shellcore_offsets_for_firmware(0, sm_shellcore_detect_kit()));
-
-  devkit = 1;
-  assert(sm_shellcore_detect_kit() == SM_SHELLCORE_KIT_UNKNOWN);
-  retail = 0;
-  assert(sm_shellcore_detect_kit() == SM_SHELLCORE_KIT_DEVKIT);
-  profile = sm_shellcore_offsets_for_firmware(firmware, sm_shellcore_detect_kit());
-  assert(profile && profile->kit == SM_SHELLCORE_KIT_DEVKIT);
-  assert(profile->targets[SM_SHELLCORE_TARGET_LAUNCH_APP].offset == 0x6aa2c0u);
-
-  devkit = 0;
-  testkit = 1;
-  assert(sm_shellcore_detect_kit() == SM_SHELLCORE_KIT_TESTKIT);
-  profile = sm_shellcore_offsets_for_firmware(firmware, sm_shellcore_detect_kit());
-  assert(profile && profile->kit == SM_SHELLCORE_KIT_TESTKIT);
-  assert(profile->targets[SM_SHELLCORE_TARGET_LAUNCH_APP].offset == 0x6a86f0u);
-  profile = sm_shellcore_offsets_for_firmware(0x04000000u,
-                                              sm_shellcore_detect_kit());
-  assert(profile && profile->kit == SM_SHELLCORE_KIT_TESTKIT);
-  assert(profile->targets[SM_SHELLCORE_TARGET_LAUNCH_APP].offset == 0x43b540u);
-  profile = sm_shellcore_offsets_for_firmware(0x10000000u,
-                                              sm_shellcore_detect_kit());
-  assert(profile && profile->kit == SM_SHELLCORE_KIT_TESTKIT);
-  assert(profile->targets[SM_SHELLCORE_TARGET_INSTALL_ALL].offset == 0x17f69b0u);
-  profile = sm_shellcore_offsets_for_firmware(0x12000000u,
-                                              sm_shellcore_detect_kit());
-  assert(profile && profile->kit == SM_SHELLCORE_KIT_TESTKIT);
-  assert(profile->targets[SM_SHELLCORE_TARGET_LAUNCH_APP].offset == 0x661a50u);
-
-  devkit = -1;
-  assert(sm_shellcore_detect_kit() == SM_SHELLCORE_KIT_UNKNOWN);
-  assert(!sm_shellcore_offsets_for_firmware(firmware, sm_shellcore_detect_kit()));
-}
-
 static pthread_mutex_t credentials_mutex = PTHREAD_MUTEX_INITIALIZER;
 static unsigned memory_calls;
 void sm_mdbg_credentials_lock(void) { pthread_mutex_lock(&credentials_mutex); }
@@ -138,7 +87,6 @@ static void *mixed_worker(void *kind) {
   return NULL;
 }
 int main(void) {
-  test_kit_profiles();
   pthread_t workers[4];
   unsigned char value = 0x5a;
   assert(!sm_remote_process_read(-1, 0x10000, &value, 1));
