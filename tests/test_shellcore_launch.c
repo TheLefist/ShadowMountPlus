@@ -57,6 +57,25 @@ static bool sm_shellcore_title_is_protected(const char *title) {
 static void sm_fakelib_game_on_launch_failed(const char *title) { (void)title; }
 static void sm_pkg_backport_on_launch_failed(const char *title) { (void)title; }
 
+static bool sm_game_lifecycle_background_title(char title_id[MAX_TITLE_ID]) {
+  title_id[0] = '\0';
+  return true;
+}
+#define SM_SHELLCORE_MEMORY_DENIED 0x534d0001
+static uint8_t sm_config_get_title_ps4_policy(const char *title, uint64_t *revision) {
+  (void)title; *revision = 0; return 0;
+}
+static int sm_ps4_memory_on_launch(const char *title, uint8_t policy) {
+  (void)title; (void)policy; return 0;
+}
+static bool sm_ps4_profiles_apply_title(const char *title, bool launching,
+                                        uint8_t policy, uint64_t revision) {
+  (void)title; (void)launching; (void)policy; (void)revision; return true;
+}
+static void sm_ps4_memory_launch_failed(const char *title, bool pending_launch) {
+  (void)title; (void)pending_launch;
+}
+
 #include "launch_helpers.inc"
 
 static void reset_state(void) {

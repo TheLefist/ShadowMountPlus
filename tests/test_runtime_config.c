@@ -59,6 +59,13 @@ void log_debug(const char *fmt, ...) {
   (void)runtime_config();
 }
 
+// Lightweight stand-ins: the real module needs zlib/OpenSSL and is not under test here.
+const sm_patch_source_t sm_patch_source_presets[SM_PATCH_SOURCE_PRESETS] = {{0}};
+bool sm_patch_source_valid(const sm_patch_source_t *source) {
+  return source && (!strncmp(source->url, "https://", 8) || !strncmp(source->url, "http://", 7)) &&
+         strchr(source->url + 7, '/') != NULL;
+}
+
 bool sm_l10n_parse_language_id(const char *value, int32_t *out) {
   (void)value;
   *out = SM_LANGUAGE_AUTO;
@@ -281,7 +288,7 @@ static void test_editing(void) {
   assert(get_fakelib_mode_for_title("PPSA13197") == SM_FAKELIB_FULL);
   assert(!is_global_fakelib_excluded_for_title("PPSA13197"));
   assert(sm_config_write_web_settings(false, true, true, false, false, 300,
-      true, 0, NULL, 0, SM_FAKELIB_FULL, false, false, false));
+      true, 0, NULL, 0, SM_FAKELIB_FULL, false, false, false, false));
   data = get_file(CONFIG_FILE);
   assert(strstr(data, "# keep main comment") && strstr(data, "# debug comment") &&
       strstr(data, "untouched = value # custom comment") && strstr(data, "# keep [header comment]")); free(data);
@@ -331,7 +338,7 @@ static void *settings_writer(void *arg) {
   for (unsigned i = 0; i < 8; ++i) {
     if (kind == 0)
       assert(sm_config_write_web_settings(i & 1, false, true, false, false, 300,
-          true, 0, NULL, 0, SM_FAKELIB_FULL, false, false, false));
+          true, 0, NULL, 0, SM_FAKELIB_FULL, false, false, false, false));
     else if (kind == 1) {
       assert(sm_config_set_title_fakelib_mode("PPSA13197", SM_FAKELIB_EMULATORS));
       assert(sm_config_set_title_ps4_profile("CUSA27145",
@@ -394,7 +401,7 @@ static void test_ps4_settings(void) {
   for (unsigned mask = 0; mask < 8; ++mask) {
     char *profiles_before = get_file(PROFILES_FILE);
     assert(sm_config_write_web_settings(false, false, true, false, false, 300,
-        false, 0, NULL, 0, SM_FAKELIB_FULL, mask & 1, mask & 2, mask & 4));
+        false, 0, NULL, 0, SM_FAKELIB_FULL, mask & 1, mask & 2, mask & 4, false));
     char *profiles_after = get_file(PROFILES_FILE);
     assert(!strcmp(profiles_before, profiles_after)); free(profiles_before); free(profiles_after);
     bool changed;
