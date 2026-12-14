@@ -1802,7 +1802,8 @@
           patchBadgeApplied: "Applied in the current game session",
           patchBadgeEnabled: "Enabled at game launch",
           patchUpload: "Upload files",
-          patchUploadHint: "XML → patches; JSON, SHN, MC4 → cheats. Up to 64 files per batch, 4 MiB each. Existing files are kept.",
+          patchUploadHint: "XML → patches. Up to 64 files per batch, 4 MiB each. Existing files are kept.",
+          cheatUploadHint: "JSON, SHN, MC4 → cheats. Up to 64 files per batch, 4 MiB each. Existing files are kept.",
           patchDeleteFile: "Delete file",
           patchDeleteConfirm: "Delete {file} and all patches/cheats in this file?",
           patchFilesUploaded: "Uploaded: {count}",
@@ -1815,8 +1816,12 @@
           sourceReady: "Available",
           sourceNotReady: "Unavailable",
           detailOverview: "Overview",
-          detailPatches: "Patches and cheats",
+          detailPatches: "Patches",
+          detailCheats: "Cheats",
           detailProfileHelp: "About these settings",
+          patchesEmpty: "No XML patches found. Add {title}.xml to {directory}.",
+          cheatEmpty: "No cheats found. Add JSON, SHN or MC4 files to /data/shadowmount/cheats.",
+          cheatVersionHint: "Cheat version metadata is informational. Addresses are used as supplied; offsets are not relocated across game builds. Use a cheat pack that matches your game build.",
           patchDetails: "Details",
           patchFilterAll: "All",
           patchFilterEnabled: "Enabled",
@@ -2221,7 +2226,8 @@
           patchBadgeApplied: "Применены в текущем запуске игры",
           patchBadgeEnabled: "Включены при запуске игры",
           patchUpload: "Загрузить файлы",
-          patchUploadHint: "XML → patches; JSON, SHN, MC4 → cheats. До 64 файлов за раз, до 4 МиБ каждый. Существующие файлы сохраняются.",
+          patchUploadHint: "XML → патчи. До 64 файлов за раз, до 4 МиБ каждый. Существующие файлы сохраняются.",
+          cheatUploadHint: "JSON, SHN, MC4 → читы. До 64 файлов за раз, до 4 МиБ каждый. Существующие файлы сохраняются.",
           patchDeleteFile: "Удалить файл",
           patchDeleteConfirm: "Удалить {file} и все патчи/читы из этого файла?",
           patchFilesUploaded: "Загружено: {count}",
@@ -2234,8 +2240,12 @@
           sourceReady: "Доступен",
           sourceNotReady: "Недоступен",
           detailOverview: "Обзор",
-          detailPatches: "Патчи и читы",
+          detailPatches: "Патчи",
+          detailCheats: "Читы",
           detailProfileHelp: "О параметрах",
+          patchesEmpty: "XML-патчи не найдены. Добавьте {title}.xml в {directory}.",
+          cheatEmpty: "Читы не найдены. Добавьте файлы JSON, SHN или MC4 в /data/shadowmount/cheats.",
+          cheatVersionHint: "Версия чита не проверяется. Адреса используются как заданы в файле; смещения автоматически не пересчитываются для других сборок игры. Используйте читы, подходящие к вашей версии игры.",
           patchDetails: "Подробнее",
           patchFilterAll: "Все",
           patchFilterEnabled: "Включённые",
@@ -3717,16 +3727,24 @@
         return section;
       }
 
-      function gameXmlPatches(game) {
+      function gameXmlPatches(game, kind) {
+        const cheats = kind === "cheats";
+        const isEntry = patch => cheats ? patch.format && patch.format !== "XML" : patch.format === "XML";
         const detailView = state.detailView;
         const section = node("section", "installed-content xml-patches");
         const heading = node("div", "patch-overview");
         const installed = badge(t("patchInstalledVersion", {version: game.version || t("unknown")}));
-        heading.append(node("h3", "", t("xmlPatches")), installed);
+        heading.append(node("h3", "", t(cheats ? "detailCheats" : "detailPatches")), installed);
         const list = node("div", "xml-patch-list", t("loading"));
-        const hint = node("p", "patch-help", t("patchControlsHint"));
+        const hint = node("p", "patch-help", t(cheats ? "cheatVersionHint" : "xmlPatchHint"));
+        const updateHint = () => {
+          hint.textContent = cheats
+            ? `${t("patchControlsHint")} ${!game.active ? t("patchLaunchForLive") : ""} ${t("cheatVersionHint")}`.trim()
+            : t("xmlPatchHint");
+        };
+        updateHint();
         const filters = node("div", "patch-filters"); filters.setAttribute("role", "group");
-        filters.setAttribute("aria-label", t("detailPatches"));
+        filters.setAttribute("aria-label", t(cheats ? "detailCheats" : "detailPatches"));
         for (const [key, text] of [["all", "patchFilterAll"], ["enabled", "patchFilterEnabled"], ["available", "patchFilterAvailable"]]) {
           const button = actionButton(t(text), () => { detailView.patchFilter = key; syncControls(); }, "small");
           button.dataset.patchFilter = key;
@@ -3738,7 +3756,7 @@
         let fileTools = null, uploadButton = null;
         if (!playStationBrowser) {
           fileTools = node("div", "patch-file-tools");
-          const picker = node("input"); picker.type = "file"; picker.accept = ".xml,.json,.shn,.mc4"; picker.multiple = true; picker.hidden = true;
+          const picker = node("input"); picker.type = "file"; picker.accept = cheats ? ".json,.shn,.mc4" : ".xml"; picker.multiple = true; picker.hidden = true;
           uploadButton = actionButton(t("patchUpload"), () => {
             if (!pending && !state.childMode) { picker.value = ""; picker.click(); }
           });
@@ -3747,7 +3765,8 @@
             const files = Array.from(picker.files || []);
             picker.value = "";
             if (!files.length) return;
-            if (files.length > 64 || files.some(file => !/\.(xml|json|shn|mc4)$/i.test(file.name) || !file.size || file.size > 4 * 1024 * 1024)) {
+            const extensionOk = file => (cheats ? /\.(json|shn|mc4)$/i : /\.xml$/i).test(file.name);
+            if (files.length > 64 || files.some(file => !extensionOk(file) || !file.size || file.size > 4 * 1024 * 1024)) {
               toast(t("patchFileInvalid"), true); return;
             }
             mutateFiles(async () => {
@@ -3763,7 +3782,7 @@
               toast(t("patchFilesUploaded", {count}));
             });
           });
-          fileTools.append(uploadButton, node("span", "subtle", t("patchUploadHint")), picker);
+          fileTools.append(uploadButton, node("span", "subtle", t(cheats ? "cheatUploadHint" : "patchUploadHint")), picker);
           section.insertBefore(fileTools, filters);
           fileTools.hidden = state.childMode;
         }
@@ -3790,7 +3809,7 @@
             if (state.selected === game && section.isConnected) syncControls();
           }
         };
-        const versionMatches = patch => patch.version_matched ?? patch.compatible;
+        const versionMatches = patch => cheats || (patch.version_matched ?? patch.compatible);
         const resolveDependencies = (entries) => {
           byId.clear(); liveRequired.clear(); savedRequired.clear(); dependenciesValid.clear();
           for (const entry of entries) byId.set(entry.id, entry);
@@ -3866,13 +3885,13 @@
           empty.hidden = !views.size || Array.from(views.values()).some(view => !view.row.hidden);
         };
         section.addEventListener("runtimechange", () => {
-          const hasCheats = confirmed?.patches?.some(entry => entry.format && entry.format !== "XML");
-          hint.textContent = t(hasCheats ? "patchControlsHint" : "xmlPatchHint") + (hasCheats && !game.active ? " " + t("patchLaunchForLive") : "");
+          updateHint();
           syncControls();
         });
         const update = (result) => {
           syncGamePatchBadges(game, result);
-          const entries = result.patches || [], previous = confirmed?.patches || [];
+          const entries = (result.patches || []).filter(isEntry);
+          const previous = (confirmed?.patches || []).filter(isEntry);
           const sameCatalog = confirmed && entries.length === previous.length && entries.every((patch, i) => catalogFields.every(field => patch[field] === previous[i][field]));
           if (!sameCatalog) { draw(result); return; }
           confirmed = result;
@@ -3887,19 +3906,18 @@
           const disclosure = list.querySelector(".patch-other-versions");
           if (disclosure) otherVersionsOpen = disclosure.open;
           replaceContent(list); views.clear(); fileControls.length = 0; confirmed = result;
-          const entries = result.patches || [];
+          const entries = (result.patches || []).filter(isEntry);
           installed.textContent = t("patchInstalledVersion", {version: result.version || game.version || t("unknown")});
           resolveDependencies(entries);
           for (const id of detailView.errors.keys()) if (!byId.has(id)) detailView.errors.delete(id);
           if (!entries.length) {
-            list.append(node("p", "subtle", t("xmlPatchEmpty", { title: game.title_id, directory: result.directory })));
+            list.append(node("p", "subtle", cheats ? t("cheatEmpty") : t("patchesEmpty", { title: game.title_id, directory: result.directory })));
             syncControls();
             return;
           }
-          const current = entries.filter(versionMatches);
-          const other = entries.filter(entry => !versionMatches(entry));
-          const hasCheats = entries.some(entry => entry.format && entry.format !== "XML");
-          hint.textContent = t(hasCheats ? "patchControlsHint" : "xmlPatchHint") + (hasCheats && !game.active ? " " + t("patchLaunchForLive") : "");
+          const current = cheats ? entries : entries.filter(versionMatches);
+          const other = cheats ? [] : entries.filter(entry => !versionMatches(entry));
+          updateHint();
           const renderRow = (patch) => {
             const cheat = patch.format && patch.format !== "XML";
             const row = node("div", "content-dlc-row xml-patch-row");
@@ -4044,22 +4062,26 @@
               parent.append(pack);
             }
           };
-          const currentTitle = node("h4", "patch-section-title", t("patchCurrentVersion"));
-          currentTitle.append(badge(String(current.length))); list.append(currentTitle);
-          if (current.length) renderPacks(current, list);
-          else list.append(node("p", "subtle", t("patchNoCurrentVersion")));
-          if (other.length) {
-            const details = node("details", "patch-other-versions"), summary = node("summary", "", t("patchOtherVersions"));
-            summary.tabIndex = 0;
-            summary.append(badge(String(other.length))); details.open = otherVersionsOpen;
-            rememberDetailDisclosure(details, "other-versions");
-            details.addEventListener("toggle", () => { if (details.isConnected) otherVersionsOpen = details.open; });
-            const content = node("div", "patch-other-content");
-            content.append(node("p", "", t("patchOtherHint"))); renderPacks(other, content);
-            details.append(summary, content); list.append(details);
+          if (cheats) {
+            renderPacks(entries, list);
+          } else {
+            const currentTitle = node("h4", "patch-section-title", t("patchCurrentVersion"));
+            currentTitle.append(badge(String(current.length))); list.append(currentTitle);
+            if (current.length) renderPacks(current, list);
+            else list.append(node("p", "subtle", t("patchNoCurrentVersion")));
+            if (other.length) {
+              const details = node("details", "patch-other-versions"), summary = node("summary", "", t("patchOtherVersions"));
+              summary.tabIndex = 0;
+              summary.append(badge(String(other.length))); details.open = otherVersionsOpen;
+              rememberDetailDisclosure(details, "other-versions");
+              details.addEventListener("toggle", () => { if (details.isConnected) otherVersionsOpen = details.open; });
+              const content = node("div", "patch-other-content");
+              content.append(node("p", "", t("patchOtherHint"))); renderPacks(other, content);
+              details.append(summary, content); list.append(details);
+            }
           }
           syncControls();
-          if (state.detailView === detailView && detailView.tab === "patches" && restoreScroll !== undefined) {
+          if (state.detailView === detailView && detailView.tab === kind && restoreScroll !== undefined) {
             detailScrollPane().scrollTop = restoreScroll;
           }
         };
@@ -4144,8 +4166,9 @@
         tabs.setAttribute("aria-label", t("gameInformation"));
         const content = node("section", "detail-panel"); content.id = "detail-overview";
         const patchPanel = node("section", "detail-panel"); patchPanel.id = "detail-patches";
+        const cheatPanel = node("section", "detail-panel"); cheatPanel.id = "detail-cheats";
         const profilePanel = node("div"); profilePanel.id = "detail-profile";
-        const panels = [["overview", "detailOverview", content], ["patches", "detailPatches", patchPanel]];
+        const panels = [["overview", "detailOverview", content], ["patches", "detailPatches", patchPanel], ["cheats", "detailCheats", cheatPanel]];
         const previousHint = node("span", "detail-tab-hint", "L1"); previousHint.setAttribute("aria-hidden", "true"); tabs.append(previousHint);
         for (const [key, label, panel] of panels) {
           const button = actionButton(t(label), () => selectDetailTab(key, true));
@@ -4263,9 +4286,9 @@
           button.setAttribute("aria-selected", String(selected)); button.tabIndex = selected ? 0 : -1;
           $(button.getAttribute("aria-controls")).hidden = !selected;
         }
-        if (name === "patches" && !panel.children.length) {
+        if ((name === "patches" || name === "cheats") && !panel.children.length) {
           view.restorePatchScroll = top;
-          panel.append(gameXmlPatches(state.selected));
+          panel.append(gameXmlPatches(state.selected, name));
         }
         if (focus) focusControl($(`detail-tab-${name}`));
         pane.scrollTop = top;
@@ -4486,7 +4509,7 @@
         if (!state.detailView) {
           try { tab = localStorage.getItem("shadowmount.detailTab") || tab; } catch (_) {}
         }
-        if (!["overview", "patches"].includes(tab)) tab = "overview";
+        if (!["overview", "patches", "cheats"].includes(tab)) tab = "overview";
         state.detailView = {tab, scroll: {}, expanded: new Set(), patchFilter: "all", errors: new Map()};
         const request = beginReadRequest(state.detailRequest);
         state.detailRequest = request;

@@ -209,8 +209,10 @@ static int compile_cheats(struct json_object *root, const char *path, const char
       if (error) p->supported = false;
     }
     if (!p->supported && !*p->error) strcpy(p->error, "Invalid or unsupported cheat memory/type");
-    if (!*ver) strcpy(p->error, "Game version is missing in file and filename");
     sm_patch_set_compatibility(p, version);
+    // Cheat AppVer is informational. Keep the comparison result for metadata,
+    // but do not use it to block offsets supplied by the cheat pack.
+    p->compatible = true;
     // Include the payload: edited cheat files cannot silently reuse a live ID.
     uint64_t hash = hash_text(UINT64_C(14695981039346656037), base);
     const char *serialized = json_object_to_json_string_ext(m, JSON_C_TO_STRING_PLAIN);

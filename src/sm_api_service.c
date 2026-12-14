@@ -3424,7 +3424,7 @@ static void handle_game_patches(struct MHD_Connection *connection,
   }
   if (error) {
     sm_game_patches_free(&list);
-    send_error_response(connection, operation_http_status(error), error, "patch/cheat request rejected (version, process state, dependency or conflict)");
+    send_error_response(connection, operation_http_status(error), error, "patch/cheat request rejected (process state, dependency, address or conflict)");
     return;
   }
   struct json_object *response = new_status_response(0), *patches = json_object_new_array();

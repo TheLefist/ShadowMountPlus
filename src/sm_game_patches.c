@@ -590,7 +590,7 @@ static void poll_patch_startup(void) {
     for (size_t i = 0; i < g_patches.list.count; ++i) {
       sm_game_patch_t *p = &g_patches.list.entries[i];
       if (p->enabled && (!p->compatible || !p->supported || !requirements_met(g_patches.title_id, p->requires))) {
-        log_debug("  [PATCH] skipped: %s %s (version, type or mode requirement)", g_patches.title_id, p->name);
+        log_debug("  [PATCH] skipped: %s %s (type or mode requirement)", g_patches.title_id, p->name);
         p->enabled = false;
       }
     }
@@ -685,7 +685,9 @@ static int reload_live_catalog(const char *title) {
   char path[MAX_PATH];
   snprintf(path, sizeof(path), "/mnt/sandbox/%s_000/app0", title);
   sm_pkg_info_t metadata;
-  if (!sm_pkg_read_directory_metadata(path, &metadata) || !*metadata.app_ver) return EAGAIN;
+  memset(&metadata, 0, sizeof(metadata));
+  // Live cheat toggles do not require installed AppVer metadata.
+  if (!sm_pkg_read_directory_metadata(path, &metadata)) metadata.app_ver[0] = 0;
   sm_game_patch_list_t next = {0};
   int error = sm_game_patches_list(title, metadata.app_ver, &next);
   size_t missing = 0;
