@@ -1821,7 +1821,7 @@
           detailProfileHelp: "About these settings",
           patchesEmpty: "No XML patches found. Add {title}.xml to {directory}.",
           cheatEmpty: "No cheats found. Add JSON, SHN or MC4 files to /data/shadowmount/cheats.",
-          cheatVersionHint: "Cheat version metadata is informational. Addresses are used as supplied; offsets are not relocated across game builds. Use a cheat pack that matches your game build.",
+          cheatVersionHint: "AppVer is not checked. Offsets are applied exactly as supplied and are not relocated between game builds. The engine checks module bounds and, when the pack includes expected bytes, checks them before writing. Use a pack for the matching build.",
           patchDetails: "Details",
           patchFilterAll: "All",
           patchFilterEnabled: "Enabled",
@@ -2245,7 +2245,7 @@
           detailProfileHelp: "О параметрах",
           patchesEmpty: "XML-патчи не найдены. Добавьте {title}.xml в {directory}.",
           cheatEmpty: "Читы не найдены. Добавьте файлы JSON, SHN или MC4 в /data/shadowmount/cheats.",
-          cheatVersionHint: "Версия чита не проверяется. Адреса используются как заданы в файле; смещения автоматически не пересчитываются для других сборок игры. Используйте читы, подходящие к вашей версии игры.",
+          cheatVersionHint: "AppVer не проверяется. Смещения применяются точно как указаны в файле и не пересчитываются для других сборок игры. Движок проверяет границы модуля и, если в паке есть expected, сверяет эти байты перед записью. Используйте пак для подходящей сборки.",
           patchDetails: "Подробнее",
           patchFilterAll: "Все",
           patchFilterEnabled: "Включённые",
@@ -3731,6 +3731,7 @@
         const cheats = kind === "cheats";
         const isEntry = patch => cheats ? patch.format && patch.format !== "XML" : patch.format === "XML";
         const detailView = state.detailView;
+        const filterState = () => detailView.patchFilters[kind] || "all";
         const section = node("section", "installed-content xml-patches");
         const heading = node("div", "patch-overview");
         const installed = badge(t("patchInstalledVersion", {version: game.version || t("unknown")}));
@@ -3746,9 +3747,9 @@
         const filters = node("div", "patch-filters"); filters.setAttribute("role", "group");
         filters.setAttribute("aria-label", t(cheats ? "detailCheats" : "detailPatches"));
         for (const [key, text] of [["all", "patchFilterAll"], ["enabled", "patchFilterEnabled"], ["available", "patchFilterAvailable"]]) {
-          const button = actionButton(t(text), () => { detailView.patchFilter = key; syncControls(); }, "small");
+          const button = actionButton(t(text), () => { detailView.patchFilters[kind] = key; syncControls(); }, "small");
           button.dataset.patchFilter = key;
-          button.setAttribute("aria-pressed", String(detailView.patchFilter === key)); filters.append(button);
+          button.setAttribute("aria-pressed", String(filterState() === key)); filters.append(button);
         }
         const empty = node("p", "subtle patch-filter-empty", t("patchFilterEmpty")); empty.hidden = true;
         section.append(heading, hint, filters, list, empty);
@@ -3875,10 +3876,10 @@
             const message = detailView.errors.get(patch.id) || "";
             if (view.error.textContent !== message) view.error.textContent = message;
             view.error.hidden = !message;
-            view.row.hidden = detailView.patchFilter === "enabled" ? !(patch.compatible && (patch.enabled || patch.applied))
-              : detailView.patchFilter === "available" ? !editable : false;
+            view.row.hidden = filterState() === "enabled" ? !(patch.compatible && (patch.enabled || patch.applied))
+              : filterState() === "available" ? !editable : false;
           }
-          for (const button of filters.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.patchFilter === detailView.patchFilter));
+          for (const button of filters.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.patchFilter === filterState()));
           for (const pack of list.querySelectorAll(".patch-pack")) pack.hidden = !Array.from(pack.querySelectorAll("[data-patch-row]")).some(row => !row.hidden);
           const other = list.querySelector(".patch-other-versions");
           if (other) other.hidden = !Array.from(other.querySelectorAll("[data-patch-row]")).some(row => !row.hidden);
@@ -4510,7 +4511,7 @@
           try { tab = localStorage.getItem("shadowmount.detailTab") || tab; } catch (_) {}
         }
         if (!["overview", "patches", "cheats"].includes(tab)) tab = "overview";
-        state.detailView = {tab, scroll: {}, expanded: new Set(), patchFilter: "all", errors: new Map()};
+        state.detailView = {tab, scroll: {}, expanded: new Set(), patchFilters: {patches: "all", cheats: "all"}, errors: new Map()};
         const request = beginReadRequest(state.detailRequest);
         state.detailRequest = request;
         state.selected = null;
