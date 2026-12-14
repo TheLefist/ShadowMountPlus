@@ -14,9 +14,11 @@ version = 2
 # debug = on
 # Suppress ordinary informational notifications; errors still appear.
 # quiet_mode = off
-# Show the startup "Library synchronized" notification, independently of quiet_mode.
-# Reload updates the setting; the notification is only emitted at payload startup.
+# Show the startup "Library synchronized" notification independently of quiet_mode.
+# Reload updates this setting; the notification is only emitted at payload startup.
 # library_sync_notification = on
+# Hide game file/installation operations in the web interface.
+# child_mode = off
 # auto uses the console language; locale examples: en-US, ru-RU.
 # language = auto
 
@@ -62,6 +64,14 @@ version = 2
 # Delay: 1..86400 seconds.
 # remove_delay_seconds = 300
 
+[ps4]
+# Defaults for PS4 games without individual overrides. All default to off.
+# Changes apply on the next launch; off leaves the game's stock behavior intact.
+# force_pro = off
+# cpu_boost = off
+# gpu_boost = off
+# 8 GB is per-game only; see profiles.ini.example.
+
 [fakelib]
 # Sandbox fakelib overlays. Disable the standalone BackPork payload when enabled.
 # enabled = on
@@ -83,6 +93,24 @@ version = 2
 [fan]
 # system: keep the system target; 50..91: apply a temperature target at game launch.
 # target_temperature = system
+
+[sectors]
+# Logical device sector sizes, not filesystem clusters: powers of two, 512..1048576.
+# BFS fast path uses lvd_exfat=512; the exFAT cluster size must be 65536.
+# lvd_exfat = 512
+# lvd_ufs = 4096
+# lvd_pfs = 4096
+# md_exfat = 512
+# md_ufs = 4096
+
+[patches]
+# 0 = manual only (default), 1..8760 = automatic update interval in hours.
+# update_interval_hours = 24
+# With no source lines, the six built-in repositories are selected.
+# Repeat source = cheats|ZIP_URL or patches|ZIP_URL to choose your own list.
+# An empty source = disables all sources. Local files take priority.
+# source = cheats|https://codeload.github.com/etaHEN/PS5_Cheats/zip/refs/heads/main
+# source = patches|https://github.com/illusionyy/PS-Game-Patch/releases/latest/download/patch1.zip
 
 [sectors]
 # Logical device sector sizes, not filesystem clusters: powers of two, 512..1048576.
