@@ -3350,7 +3350,7 @@
         if (!changed) return;
         closeGameOperations(false);
         if (state.selected && !$("modal").hidden) renderGameActions(state.selected);
-        $("detail-patches")?.querySelector(".xml-patches")?.dispatchEvent(new Event("runtimechange"));
+        for (const panel of $("details").querySelectorAll(".xml-patches")) panel.dispatchEvent(new Event("runtimechange"));
       }
 
       function addScanPath(event) {
@@ -3615,7 +3615,7 @@
       }
 
       async function controlGame(game, button) {
-        if (state.gameControlBusy || state.gamePolicySaving || $("details").querySelector(".xml-patches")?.dataset.saving) return;
+        if (state.gameControlBusy || state.gamePolicySaving || Array.from($("details").querySelectorAll(".xml-patches")).some(panel => panel.dataset.saving)) return;
         const request = state.detailRequest;
         const launch = !game.active;
         state.gameControlBusy = true;
@@ -4425,7 +4425,7 @@
         const last = $("detailSidebar").querySelector("[data-last-launch]");
         if (last) last.textContent = active ? t("activeGame") : formatLastLaunch(game.last_access_time);
         syncGameActionButtons(game);
-        $("details").querySelector(".xml-patches")?.dispatchEvent(new Event("runtimechange"));
+        for (const panel of $("details").querySelectorAll(".xml-patches")) panel.dispatchEvent(new Event("runtimechange"));
         if (active) {
           const operationsOpen = !$("gameOperationsModal").hidden;
           closeGameOperations(false);
